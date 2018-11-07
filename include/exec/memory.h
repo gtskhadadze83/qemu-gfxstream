@@ -213,8 +213,6 @@ typedef struct IOMMUTLBEvent {
 
 /* RAM is a persistent kind memory */
 #define RAM_PMEM (1 << 5)
-
-
 /*
  * UFFDIO_WRITEPROTECT is used on this RAMBlock to
  * support 'write-tracking' migration type.
@@ -234,6 +232,9 @@ typedef struct IOMMUTLBEvent {
 
 /* RAM is an mmap-ed named file */
 #define RAM_NAMED_FILE (1 << 9)
+
+/* RAM backing is directly mapped by user */
+#define RAM_DIRECT_MAPPED (1 << 10)
 
 static inline void iommu_notifier_init(IOMMUNotifier *n, IOMMUNotify fn,
                                        IOMMUNotifierFlag flags,
@@ -766,6 +767,7 @@ struct MemoryRegion {
     bool nonvolatile;
     bool rom_device;
     bool flush_coalesced_mmio;
+    bool direct_mapped;
     uint8_t dirty_log_mask;
     bool is_iommu;
     RAMBlock *ram_block;
@@ -1553,6 +1555,26 @@ void memory_region_init_ram(MemoryRegion *mr,
                             Error **errp);
 
 /**
+ * memory_region_init_ram_direct_mapped - Initialize a direct mapped RAM region.
+ *
+ * @mr: the #MemoryRegion to be initialized
+ * @owner: the object that tracks the region's reference count (must be
+ *         TYPE_DEVICE or a subclass of TYPE_DEVICE, or NULL)
+ * @name: name of the memory region
+ * @size: size of the region in bytes
+ * @errp: pointer to Error*, to store an error if it happens.
+ *
+ * Similiar to memory_region_init_ram, but the memory region is used in
+ * conjunction with QEMU's direct mapping interfaces.  Access into the region
+ * will still modify the memory.
+ */
+void memory_region_init_ram_direct_mapped(MemoryRegion *mr,
+                                          Object *owner,
+                                          const char *name,
+                                          uint64_t size,
+                                          Error **errp);
+
+/**
  * memory_region_init_rom: Initialize a ROM memory region.
  *
  * This has the same effect as calling memory_region_init_ram()
@@ -1637,6 +1659,20 @@ uint64_t memory_region_size(MemoryRegion *mr);
 static inline bool memory_region_is_ram(MemoryRegion *mr)
 {
     return mr->ram;
+}
+
+/**
+ * memory_region_is_direct_mapped: check whether a memory region is random access
+ *
+ * Returns %true if a memory region's backing is user managed. This allows
+ * hypervisor to avoid directly adding the region on initialization, which can
+ * be a fatal error.
+ *
+ * @mr: the memory region being queried
+ */
+static inline bool memory_region_is_direct_mapped(MemoryRegion *mr)
+{
+    return mr->direct_mapped;
 }
 
 /**

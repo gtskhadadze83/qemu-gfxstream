@@ -1763,6 +1763,30 @@ void memory_region_init_iommu(void *_iommu_mr,
     iommu_mr->iommu_notify_flags = IOMMU_NOTIFIER_NONE;
 }
 
+void memory_region_init_ram_direct_mapped(MemoryRegion *mr,
+                                          Object *owner,
+                                          const char *name,
+                                          uint64_t size,
+                                          Error **errp)
+{
+    DeviceState *owner_dev;
+    uint32_t ram_flags = RAM_PREALLOC | RAM_DIRECT_MAPPED;
+    Error *err = NULL;
+
+    memory_region_init_ram_flags_nomigrate(mr, owner, name, size, ram_flags,
+                                           &err);
+    if (err) {
+        error_propagate(errp, err);
+        return;
+    }
+
+    mr->direct_mapped = true;
+    mr->dirty_log_mask = tcg_enabled() ? (1 << DIRTY_MEMORY_CODE) : 0;
+
+    owner_dev = DEVICE(owner);
+    vmstate_register_ram(mr, owner_dev);
+}
+
 static void memory_region_finalize(Object *obj)
 {
     MemoryRegion *mr = MEMORY_REGION(obj);

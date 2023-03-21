@@ -9,6 +9,8 @@
 
 #include <rutabaga_gfx_ffi.h>
 
+static int virtio_gpu_rutabaga_init(VirtIOGPU *g);
+
 #define GET_RUTABAGA_VIRTIO_GPU(x)                                            \
         VirtioGpuRutabaga *virtio_gpu = VIRTIO_GPU_RUTABAGA(x);               \
 
@@ -26,7 +28,7 @@
     } while (0)                                                               \
 
 #if defined(__linux__)
-//static const char *s_wayland_path = "/run/user/1000/wayland-0";
+static const char *s_wayland_path = "/run/user/1000/wayland-0";
 #elif defined(__Fuchsia__)
 #endif
 
@@ -40,6 +42,14 @@ rutabaga_cmd_create_resource_2d(VirtIOGPU *g,
     struct virtio_gpu_resource_create_2d c2d;
 
     GET_RUTABAGA_VIRTIO_GPU(g);
+    if (!virtio_gpu->rutabaga_active) {
+        result = virtio_gpu_rutabaga_init(g);
+        if (result) {
+            qemu_log_mask(LOG_GUEST_ERROR, "Failed to init rutabaga");
+            return;
+        }
+    }
+
     GET_RUTABAGA(virtio_gpu);
 
     VIRTIO_GPU_FILL_CMD(c2d);
@@ -710,7 +720,7 @@ static int virtio_gpu_rutabaga_init(VirtIOGPU *g)
         channels.channels =
             (struct rutabaga_channel *)calloc(1, sizeof(struct rutabaga_channel));
         channels.num_channels = 1;
-        //channels.channels[0].channel_name = s_wayland_path;
+        channels.channels[0].channel_name = s_wayland_path;
         channels.channels[0].channel_type = RUTABAGA_CHANNEL_TYPE_WAYLAND;
         builder.channels = &channels;
     }
@@ -719,6 +729,7 @@ static int virtio_gpu_rutabaga_init(VirtIOGPU *g)
     if (builder.capset_mask & (1 << RUTABAGA_CAPSET_CROSS_DOMAIN))
         free(channels.channels);
 
+    fprintf(stderr, "init: rutabaga is %p\n", virtio_gpu->rutabaga);
     return result;
 }
 
@@ -743,7 +754,7 @@ static int virtio_gpu_rutabaga_get_num_capsets(VirtIOGPU *g)
         qemu_log_mask(LOG_GUEST_ERROR, "Failed to get capsets");
         return 0;
     }
-
+    fprintf(stderr, "rutabaga is %p\n", virtio_gpu->rutabaga);
     virtio_gpu->num_capsets = num_capsets;
     return (int)(num_capsets);
 }
@@ -759,8 +770,9 @@ static void virtio_gpu_rutabaga_handle_ctrl(VirtIODevice *vdev, VirtQueue *vq)
     }
 
     if (!virtio_gpu->rutabaga_active) {
-        virtio_gpu_rutabaga_init(g);
-        virtio_gpu->rutabaga_active = true;
+        int result = virtio_gpu_rutabaga_init(g);
+        if (!result)
+            virtio_gpu->rutabaga_active = true;
     }
 
     cmd = virtqueue_pop(vq, sizeof(struct virtio_gpu_ctrl_command));

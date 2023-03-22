@@ -227,7 +227,7 @@ virtio_gpu_base_set_features(VirtIODevice *vdev, uint64_t features)
     trace_virtio_gpu_features(((features & virgl) == virgl));
 }
 
-static void
+void
 virtio_gpu_base_device_unrealize(DeviceState *qdev)
 {
     VirtIOGPUBase *g = VIRTIO_GPU_BASE(qdev);
@@ -244,7 +244,6 @@ virtio_gpu_base_class_init(ObjectClass *klass, void *data)
     DeviceClass *dc = DEVICE_CLASS(klass);
     VirtioDeviceClass *vdc = VIRTIO_DEVICE_CLASS(klass);
 
-    vdc->unrealize = virtio_gpu_base_device_unrealize;
     vdc->get_features = virtio_gpu_base_get_features;
     vdc->set_features = virtio_gpu_base_set_features;
 

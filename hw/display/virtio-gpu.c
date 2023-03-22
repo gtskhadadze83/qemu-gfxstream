@@ -1022,6 +1022,7 @@ void virtio_gpu_process_cmdq(VirtIOGPU *g)
         }
 
         /* process command */
+        qemu_rec_mutex_lock(&g->ctrl_return_lock);
         vgc->process_cmd(g, cmd);
 
         QTAILQ_REMOVE(&g->cmdq, cmd, next);
@@ -1041,6 +1042,7 @@ void virtio_gpu_process_cmdq(VirtIOGPU *g)
         } else {
             g_free(cmd);
         }
+        qemu_rec_mutex_unlock(&g->ctrl_return_lock);
     }
     g->processing_cmdq = false;
 }
@@ -1339,6 +1341,16 @@ void virtio_gpu_device_realize(DeviceState *qdev, Error **errp)
     QTAILQ_INIT(&g->reslist);
     QTAILQ_INIT(&g->cmdq);
     QTAILQ_INIT(&g->fenceq);
+    qemu_rec_mutex_init(&g->ctrl_return_lock);
+}
+
+static 
+void virtio_gpu_device_unrealize(DeviceState *qdev)
+{
+    VirtIOGPU *g = VIRTIO_GPU(qdev);
+
+    qemu_rec_mutex_destroy(&g->ctrl_return_lock);
+    virtio_gpu_base_device_unrealize(qdev);
 }
 
 void virtio_gpu_reset(VirtIODevice *vdev)
@@ -1437,6 +1449,7 @@ static void virtio_gpu_class_init(ObjectClass *klass, void *data)
     vgbc->gl_flushed = virtio_gpu_handle_gl_flushed;
 
     vdc->realize = virtio_gpu_device_realize;
+    vdc->unrealize = virtio_gpu_device_unrealize;
     vdc->reset = virtio_gpu_reset;
     vdc->get_config = virtio_gpu_get_config;
     vdc->set_config = virtio_gpu_set_config;

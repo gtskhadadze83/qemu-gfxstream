@@ -157,8 +157,8 @@ rutabaga_cmd_create_resource_3d(VirtIOGPU *g,
     QTAILQ_INSERT_HEAD(&g->reslist, res, next);
 }
 
-static int32_t rutabaga_handle_unmap(VirtIOGPU *g,
-                                     struct virtio_gpu_simple_resource *res)
+int32_t rutabaga_handle_unmap(VirtIOGPU *g,
+                              struct virtio_gpu_simple_resource *res)
 {
     GET_RUTABAGA_VIRTIO_GPU(g);
     GET_RUTABAGA(virtio_gpu);
@@ -198,6 +198,7 @@ rutabaga_cmd_resource_unref(VirtIOGPU *g,
     if (res->mapped) {
         result = rutabaga_handle_unmap(g, res);
         CHECK(result, cmd);
+        res->mapped = NULL;
     }
 
     QTAILQ_REMOVE(&g->reslist, res, next);
@@ -686,6 +687,8 @@ rutabaga_cmd_resource_map_blob(VirtIOGPU *g,
                                       (void *)mapping.ptr);
     memory_region_add_subregion(&g->parent_obj.hostmem, mblob.offset, &res->region);
     memory_region_set_enabled(&res->region, true);
+
+    res->mapped = (void*)mapping.ptr;
 
     memset(&resp, 0, sizeof(resp));
     resp.hdr.type = VIRTIO_GPU_RESP_OK_MAP_INFO;

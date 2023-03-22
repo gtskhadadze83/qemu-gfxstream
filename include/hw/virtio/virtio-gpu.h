@@ -317,4 +317,6 @@ void virtio_gpu_virgl_reset(VirtIOGPU *g);
 int virtio_gpu_virgl_init(VirtIOGPU *g);
 int virtio_gpu_virgl_get_num_capsets(VirtIOGPU *g);
 
+int32_t rutabaga_handle_unmap(VirtIOGPU *g,
+                              struct virtio_gpu_simple_resource *res);
 #endif

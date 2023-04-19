@@ -246,6 +246,7 @@ struct VirtioGpuRutabaga {
     uint32_t num_capsets;
     uint64_t host_coherent_start;
     struct rutabaga *rutabaga;
+    AioContext *ctx;
 };
 
 #define VIRTIO_GPU_FILL_CMD(out) do {                                   \

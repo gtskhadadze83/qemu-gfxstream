@@ -242,6 +242,7 @@ struct VirtioGpuRutabaga {
     char *wayland_socket_path;
     uint32_t num_capsets;
     struct rutabaga *rutabaga;
+    AioContext *ctx;
 };
 
 #define VIRTIO_GPU_FILL_CMD(out) do {                                   \

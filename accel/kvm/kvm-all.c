@@ -33,6 +33,7 @@
 #include "sysemu/cpus.h"
 #include "sysemu/accel-blocker.h"
 #include "qemu/bswap.h"
+#include "exec/direct-map.h"
 #include "exec/memory.h"
 #include "exec/ram_addr.h"
 #include "qemu/event_notifier.h"
@@ -319,6 +320,56 @@ err:
     }
     return ret;
 }
+
+static int map_flags_to_kvm_flags(int flags) {
+    int kvm_flags = 0;
+    if (!(flags & QEMU_DIRECT_MAP_FLAGS_WRITE)) {
+        kvm_flags |= KVM_MEM_READONLY;
+    }
+    return kvm_flags;
+}
+
+static int kvm_direct_map(uint64_t gpa, void* hva, uint64_t size,
+                          uint32_t map_flags)
+{
+    KVMSlot *slot;
+    KVMMemoryListener* kml;
+
+    KVMState *s = kvm_state;
+    kml = &s->memory_listener;
+
+    slot = kvm_alloc_slot(kml);
+
+    slot->memory_size = size;
+    slot->start_addr = gpa;
+    slot->ram = hva;
+    slot->flags = map_flags_to_kvm_flags(map_flags);
+    return kvm_set_user_memory_region(kml, slot, true);
+}
+
+static int kvm_direct_unmap(uint64_t gpa, uint64_t size)
+{
+    KVMSlot *slot;
+    KVMMemoryListener* kml;
+
+    KVMState *s = kvm_state;
+    kml = &s->memory_listener;
+
+    slot = kvm_lookup_matching_slot(kml, gpa, size);
+    if (!slot) {
+        return -EINVAL;
+    }
+
+    /* unregister the slot */
+    slot->memory_size = 0;
+    slot->flags = 0;
+    return kvm_set_user_memory_region(kml, slot, false);
+}
+
+static struct QemuDirectMapOps kvm_direct_map_ops = {
+    .hyp_map_func = kvm_direct_map,
+    .hyp_unmap_func = kvm_direct_unmap,
+};
 
 static int do_kvm_destroy_vcpu(CPUState *cpu)
 {
@@ -1317,6 +1368,8 @@ static void kvm_set_phys_mem(KVMMemoryListener *kml,
     hwaddr start_addr, size, slot_size, mr_offset;
     ram_addr_t ram_start_offset;
     void *ram;
+
+    if (memory_region_is_direct_mapped(mr)) return;
 
     if (!memory_region_is_ram(mr)) {
         if (writable || !kvm_readonly_mem_allowed) {
@@ -2748,6 +2801,7 @@ static int kvm_init(MachineState *ms)
                             query_stats_schemas_cb);
     }
 
+    qemu_direct_map_set_ops(&kvm_direct_map_ops);
     return 0;
 
 err:

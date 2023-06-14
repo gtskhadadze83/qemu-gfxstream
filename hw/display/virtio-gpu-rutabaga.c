@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0
 
+#include "exec/direct-map.h"
 #include "qemu/osdep.h"
 #include "qemu/error-report.h"
 #include "qemu/iov.h"
-#include "trace.h"
 #include "hw/virtio/virtio.h"
 #include "hw/virtio/virtio-gpu.h"
 #include "hw/virtio/virtio-gpu-pixman.h"
 #include "hw/virtio/virtio-iommu.h"
+#include "trace.h"
 
 #include <glib/gmem.h>
 #include <rutabaga_gfx/rutabaga_gfx_ffi.h>
@@ -24,16 +25,16 @@
 
 #define CHECK_RESULT(result, cmd) CHECK(result == 0, cmd)
 
+#define MAX_MAPPED_BLOBS 4096
 
-#define MAX_SLOTS 4096
-
-struct MemoryRegionInfo {
+struct mapped_blob_info {
     int used;
-    MemoryRegion mr;
     uint32_t resource_id;
+    uint64_t gpa;
+    uint64_t size;
 };
 
-static struct MemoryRegionInfo memory_regions[MAX_SLOTS];
+static struct mapped_blob_info mapped_blobs[MAX_MAPPED_BLOBS];
 
 struct rutabaga_aio_data {
     struct VirtioGpuRutabaga *vr;
@@ -616,7 +617,7 @@ rutabaga_cmd_resource_map_blob(VirtIOGPU *g,
                                struct virtio_gpu_ctrl_command *cmd)
 {
     int32_t result;
-    uint32_t slot = 0;
+    uint32_t i = 0;
     struct virtio_gpu_simple_resource *res;
     struct rutabaga_mapping mapping = { 0 };
     struct virtio_gpu_resource_map_blob mblob;
@@ -633,23 +634,30 @@ rutabaga_cmd_resource_map_blob(VirtIOGPU *g,
 
     result = rutabaga_resource_map(vr->rutabaga, mblob.resource_id, &mapping);
     CHECK_RESULT(result, cmd);
+    
+    vr->host_coherent_start =
+        object_property_get_uint(OBJECT(&g->parent_obj.hostmem), "addr", NULL);
 
-    for (slot = 0; slot < MAX_SLOTS; slot++) {
-        if (memory_regions[slot].used) {
+    for (i = 0; i < MAX_MAPPED_BLOBS; i++) {
+        if (mapped_blobs[i].used) {
             continue;
         }
 
-        MemoryRegion *mr = &(memory_regions[slot].mr);
-        memory_region_init_ram_ptr(mr, NULL, "blob", mapping.size,
-                                   (void *)mapping.ptr);
-        memory_region_add_subregion(&g->parent_obj.hostmem,
-                                    mblob.offset, mr);
-        memory_regions[slot].resource_id = mblob.resource_id;
-        memory_regions[slot].used = 1;
+        uint64_t gpa = vr->host_coherent_start + mblob.offset;
+
+        result = qemu_direct_map(gpa, (void*)mapping.ptr, mapping.size,
+                                 QEMU_DIRECT_MAP_FLAGS_READ |
+                                 QEMU_DIRECT_MAP_FLAGS_WRITE);
+        CHECK_RESULT(result, cmd);
+
+        mapped_blobs[i].resource_id = mblob.resource_id;
+        mapped_blobs[i].used = 1;
+        mapped_blobs[i].gpa = gpa;
+        mapped_blobs[i].size = mapping.size;
         break;
     }
 
-    CHECK((slot < MAX_SLOTS), cmd);
+    CHECK((i < MAX_MAPPED_BLOBS), cmd);
 
     memset(&resp, 0, sizeof(resp));
     resp.hdr.type = VIRTIO_GPU_RESP_OK_MAP_INFO;
@@ -665,7 +673,7 @@ rutabaga_cmd_resource_unmap_blob(VirtIOGPU *g,
                                  struct virtio_gpu_ctrl_command *cmd)
 {
     int32_t result;
-    uint32_t slot = 0;
+    uint32_t i = 0;
     struct virtio_gpu_simple_resource *res;
     struct virtio_gpu_resource_unmap_blob ublob;
 
@@ -678,20 +686,20 @@ rutabaga_cmd_resource_unmap_blob(VirtIOGPU *g,
     res = virtio_gpu_find_resource(g, ublob.resource_id);
     CHECK(res, cmd);
 
-    for (slot = 0; slot < MAX_SLOTS; slot++) {
-        if (memory_regions[slot].resource_id != ublob.resource_id) {
+    for (i = 0; i < MAX_MAPPED_BLOBS; i++) {
+        if (mapped_blobs[i].resource_id != ublob.resource_id) {
             continue;
         }
 
-        MemoryRegion *mr = &(memory_regions[slot].mr);
-        memory_region_del_subregion(&g->parent_obj.hostmem, mr);
+        qemu_direct_unmap(mapped_blobs[i].gpa, mapped_blobs[i].size);
 
-        memory_regions[slot].resource_id = 0;
-        memory_regions[slot].used = 0;
+        mapped_blobs[i].resource_id = 0;
+        mapped_blobs[i].used = 0;
+        mapped_blobs[i].size = 0;
         break;
     }
 
-    CHECK((slot < MAX_SLOTS), cmd);
+    CHECK((i < MAX_MAPPED_BLOBS), cmd);
     result = rutabaga_resource_unmap(vr->rutabaga, res->resource_id);
     CHECK_RESULT(result, cmd);
 }
@@ -911,7 +919,8 @@ static int virtio_gpu_rutabaga_init(VirtIOGPU *g)
         free(channels.channels);
     }
 
-    memset(&memory_regions, 0, MAX_SLOTS * sizeof(struct MemoryRegionInfo));
+    memset(&mapped_blobs, 0,
+           MAX_MAPPED_BLOBS * sizeof(struct mapped_blob_info));
     vr->ctx = qemu_get_aio_context();
     return result;
 }

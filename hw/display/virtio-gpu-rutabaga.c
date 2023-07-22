@@ -324,6 +324,7 @@ rutabaga_cmd_submit_3d(VirtIOGPU *g,
 {
     int32_t result;
     struct virtio_gpu_cmd_submit cs;
+    struct rutabaga_command rutabaga_cmd = { 0 };
     g_autofree uint8_t *buf = NULL;
     size_t s;
 
@@ -337,7 +338,11 @@ rutabaga_cmd_submit_3d(VirtIOGPU *g,
                    sizeof(cs), buf, cs.size);
     CHECK((s == cs.size), cmd);
 
-    result = rutabaga_submit_command(vr->rutabaga, cs.hdr.ctx_id, buf, cs.size);
+    rutabaga_cmd.ctx_id = cs.hdr.ctx_id;
+    rutabaga_cmd.cmd = buf;
+    rutabaga_cmd.cmd_size = cs.size;
+
+    result = rutabaga_submit_command(vr->rutabaga, &rutabaga_cmd);
     CHECK(!result, cmd);
 }
 
